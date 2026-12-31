@@ -185,8 +185,7 @@ fun NotesHomeScreen(viewModel: NotesViewModel) {
                     modifier = Modifier.fillMaxSize()
                 ) {
                     Text(
-                        text = "Belum ada catatan.
-Ketuk + untuk membuat catatan, tabel, atau daftar tugas.",
+                        text = "Belum ada catatan. Ketuk + untuk membuat catatan, tabel, atau daftar tugas.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
                     )
