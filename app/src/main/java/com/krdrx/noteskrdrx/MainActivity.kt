@@ -2,6 +2,7 @@ package com.krdrx.noteskrdrx
 
 import android.os.Bundle
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.fragment.app.FragmentActivity
@@ -20,10 +21,12 @@ class MainActivity : FragmentActivity() {
             val viewModel: NotesViewModel = viewModel()
             val isDark by viewModel.isDarkTheme.collectAsState()
 
-            androidx.compose.runtime.DisposableEffect(Unit) {
+            DisposableEffect(Unit) {
                 val observer = LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_STOP) {
-                        viewModel.lockAppIfEnabled()
+                    when (event) {
+                        Lifecycle.Event.ON_STOP -> viewModel.onAppBackgrounded()
+                        Lifecycle.Event.ON_START -> viewModel.onAppForegrounded()
+                        else -> Unit
                     }
                 }
                 ProcessLifecycleOwner.get().lifecycle.addObserver(observer)

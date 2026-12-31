@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +66,10 @@ fun DynamicTableBlock(
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val horizontalScrollState = rememberScrollState()
+
+    // Selalu pegang referensi block & callback terbaru agar teks sel yang baru diketik tidak tertimpa saat drag selesai
+    val latestBlock by rememberUpdatedState(block)
+    val latestOnUpdateBlock by rememberUpdatedState(onUpdateBlock)
 
     val colCount = block.columnWidthsDp.size.coerceAtLeast(1)
     val widths = remember(block.id, colCount) {
@@ -114,7 +119,6 @@ fun DynamicTableBlock(
                 }
             }
 
-            // Perbaikan tombol chip agar tidak terpotong ("Baris" & "Kolom" dengan ikon + / -)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
@@ -124,16 +128,18 @@ fun DynamicTableBlock(
             ) {
                 AssistChip(
                     onClick = {
+                        val current = latestBlock
                         val newRow = List(colCount) { "" }
-                        onUpdateBlock(block.copy(rows = block.rows + listOf(newRow)))
+                        latestOnUpdateBlock(current.copy(rows = current.rows + listOf(newRow)))
                     },
                     label = { Text("Baris", fontSize = 11.sp, maxLines = 1) },
                     leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(14.dp)) }
                 )
                 AssistChip(
                     onClick = {
-                        if (block.rows.size > 1) {
-                            onUpdateBlock(block.copy(rows = block.rows.dropLast(1)))
+                        val current = latestBlock
+                        if (current.rows.size > 1) {
+                            latestOnUpdateBlock(current.copy(rows = current.rows.dropLast(1)))
                         }
                     },
                     label = { Text("Baris", fontSize = 11.sp, maxLines = 1) },
@@ -141,23 +147,25 @@ fun DynamicTableBlock(
                 )
                 AssistChip(
                     onClick = {
+                        val current = latestBlock
                         val updatedWidths = widths.toList() + 115f
                         widths.add(115f)
-                        val updatedRows = block.rows.mapIndexed { rIdx, r ->
-                            r + if (rIdx == 0 && block.hasHeaderRow) "Kolom ${colCount + 1}" else ""
+                        val updatedRows = current.rows.mapIndexed { rIdx, r ->
+                            r + if (rIdx == 0 && current.hasHeaderRow) "Kolom ${colCount + 1}" else ""
                         }
-                        onUpdateBlock(block.copy(columnWidthsDp = updatedWidths, rows = updatedRows))
+                        latestOnUpdateBlock(current.copy(columnWidthsDp = updatedWidths, rows = updatedRows))
                     },
                     label = { Text("Kolom", fontSize = 11.sp, maxLines = 1) },
                     leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(14.dp)) }
                 )
                 AssistChip(
                     onClick = {
+                        val current = latestBlock
                         if (colCount > 1) {
                             val updatedWidths = widths.dropLast(1)
                             widths.removeAt(widths.lastIndex)
-                            val updatedRows = block.rows.map { it.dropLast(1) }
-                            onUpdateBlock(block.copy(columnWidthsDp = updatedWidths, rows = updatedRows))
+                            val updatedRows = current.rows.map { it.dropLast(1) }
+                            latestOnUpdateBlock(current.copy(columnWidthsDp = updatedWidths, rows = updatedRows))
                         }
                     },
                     label = { Text("Kolom", fontSize = 11.sp, maxLines = 1) },
@@ -169,7 +177,6 @@ fun DynamicTableBlock(
 
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 val containerMaxWidthDp = maxWidth.value
-                // Lebar total aktual tabel = jumlah lebar kolom + jumlah lebar garis pembatas
                 val exactTableWidthDp = widths.sum() + (colCount * DIVIDER_TOUCH_WIDTH_DP)
 
                 val scrollModifier = if (exactTableWidthDp > containerMaxWidthDp) {
@@ -178,7 +185,6 @@ fun DynamicTableBlock(
                     Modifier
                 }
 
-                // Perbaikan: Kunci lebar kotak luar tabel agar pas exactTableWidthDp sehingga tidak ada ruang kosong sisa di kanan
                 Column(
                     modifier = scrollModifier
                         .width(exactTableWidthDp.dp)
@@ -211,13 +217,14 @@ fun DynamicTableBlock(
                                     BasicTextField(
                                         value = cellText,
                                         onValueChange = { newText ->
-                                            val newRows = block.rows.mapIndexed { r, row ->
+                                            val current = latestBlock
+                                            val newRows = current.rows.mapIndexed { r, row ->
                                                 if (r != rowIndex) row
                                                 else List(colCount) { c ->
                                                     if (c == colIndex) newText else row.getOrElse(c) { "" }
                                                 }
                                             }
-                                            onUpdateBlock(block.copy(rows = newRows))
+                                            latestOnUpdateBlock(current.copy(rows = newRows))
                                         },
                                         visualTransformation = highlightTransform,
                                         textStyle = TextStyle(
@@ -260,7 +267,8 @@ fun DynamicTableBlock(
                                                 },
                                                 onDragEnd = {
                                                     activeDividerIndex = -1
-                                                    onUpdateBlock(block.copy(columnWidthsDp = widths.toList()))
+                                                    // Gunakan latestBlock agar teks terbaru di semua sel tetap utuh!
+                                                    latestOnUpdateBlock(latestBlock.copy(columnWidthsDp = widths.toList()))
                                                 },
                                                 onDragCancel = {
                                                     activeDividerIndex = -1

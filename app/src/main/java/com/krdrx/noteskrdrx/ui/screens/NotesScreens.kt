@@ -85,6 +85,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -257,6 +258,7 @@ fun NotesHomeScreen(viewModel: NotesViewModel) {
     val searchQuery by viewModel.searchQuery.collectAsState()
     val isDark by viewModel.isDarkTheme.collectAsState()
     val hasPassword by viewModel.hasPassword.collectAsState()
+    val currentGraceMs by viewModel.lockGracePeriodMs.collectAsState()
 
     var showMenu by remember { mutableStateOf(false) }
     var showPasswordDialog by remember { mutableStateOf(false) }
@@ -266,8 +268,12 @@ fun NotesHomeScreen(viewModel: NotesViewModel) {
     ) { uri ->
         uri?.let {
             viewModel.exportBackup(it) { res ->
-                res.onSuccess { count ->
-                    Toast.makeText(context, "Backup berhasil diekspor ($count catatan)", Toast.LENGTH_LONG).show()
+                res.onSuccess { (noteCount, fileCount) ->
+                    Toast.makeText(
+                        context,
+                        "Backup selesai: $noteCount catatan & $fileCount lampiran",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }.onFailure { err ->
                     Toast.makeText(context, "Gagal ekspor: ${err.message}", Toast.LENGTH_LONG).show()
                 }
@@ -280,8 +286,12 @@ fun NotesHomeScreen(viewModel: NotesViewModel) {
     ) { uri ->
         uri?.let {
             viewModel.importBackup(it) { res ->
-                res.onSuccess { count ->
-                    Toast.makeText(context, "Berhasil mengimpor $count catatan", Toast.LENGTH_LONG).show()
+                res.onSuccess { (noteCount, fileCount) ->
+                    Toast.makeText(
+                        context,
+                        "Impor berhasil: $noteCount catatan & $fileCount lampiran",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }.onFailure { err ->
                     Toast.makeText(context, "Gagal impor: ${err.message}", Toast.LENGTH_LONG).show()
                 }
@@ -292,13 +302,14 @@ fun NotesHomeScreen(viewModel: NotesViewModel) {
     if (showPasswordDialog) {
         PasswordSetupDialog(
             hasExistingPassword = hasPassword,
+            currentGracePeriodMs = currentGraceMs,
             onDismiss = { showPasswordDialog = false },
-            onSavePassword = { newPass ->
-                viewModel.saveAppPassword(newPass)
+            onSavePassword = { newPass, graceMs ->
+                viewModel.saveAppPassword(newPass, graceMs)
                 showPasswordDialog = false
                 Toast.makeText(
                     context,
-                    if (newPass.isBlank()) "Kunci kata sandi dinonaktifkan" else "Kata sandi aplikasi disimpan",
+                    if (newPass.isBlank()) "Kunci kata sandi dinonaktifkan" else "Pengaturan kunci aplikasi disimpan",
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -343,6 +354,7 @@ fun NotesHomeScreen(viewModel: NotesViewModel) {
                                 leadingIcon = { Icon(Icons.Default.FileUpload, null) },
                                 onClick = {
                                     showMenu = false
+                                    viewModel.suppressNextAutoLock()
                                     val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
                                     exportBackupLauncher.launch("Notes-KRDRX_Backup_$stamp.zip")
                                 }
@@ -352,11 +364,12 @@ fun NotesHomeScreen(viewModel: NotesViewModel) {
                                 leadingIcon = { Icon(Icons.Default.FileDownload, null) },
                                 onClick = {
                                     showMenu = false
+                                    viewModel.suppressNextAutoLock()
                                     importBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text(if (hasPassword) "Ubah / Hapus Kata Sandi" else "Atur Kata Sandi Masuk") },
+                                text = { Text(if (hasPassword) "Ubah Kata Sandi & Jeda Kunci" else "Atur Kata Sandi Masuk") },
                                 leadingIcon = { Icon(if (hasPassword) Icons.Default.Lock else Icons.Default.LockOpen, null) },
                                 onClick = {
                                     showMenu = false
@@ -896,7 +909,11 @@ fun NoteEditorScreen(
                         )
                         FilterChip(
                             selected = false,
-                            onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
+                            onClick = {
+                                // Cegah kunci otomatis saat pemilih file Android terbuka
+                                viewModel.suppressNextAutoLock()
+                                filePickerLauncher.launch(arrayOf("*/*"))
+                            },
                             label = { Text("File/PDF/ZIP", fontSize = 12.sp) },
                             leadingIcon = { Icon(Icons.Default.AttachFile, null, Modifier.size(16.dp)) }
                         )
@@ -910,8 +927,12 @@ fun NoteEditorScreen(
                                         context,
                                         Manifest.permission.RECORD_AUDIO
                                     ) == PackageManager.PERMISSION_GRANTED
-                                    if (granted) startAudioRecording()
-                                    else audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    if (granted) {
+                                        startAudioRecording()
+                                    } else {
+                                        viewModel.suppressNextAutoLock()
+                                        audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
                                 }
                             },
                             label = { Text(if (isRecording) "Stop Rekam" else "Rekam Audio", fontSize = 12.sp) },
@@ -1052,21 +1073,30 @@ fun NoteEditorScreen(
 @Composable
 private fun PasswordSetupDialog(
     hasExistingPassword: Boolean,
+    currentGracePeriodMs: Long,
     onDismiss: () -> Unit,
-    onSavePassword: (String) -> Unit
+    onSavePassword: (String, Long) -> Unit
 ) {
     var pass by remember { mutableStateOf("") }
+    var selectedGraceMs by remember { mutableLongStateOf(currentGracePeriodMs) }
+
+    val graceOptions = listOf(
+        0L to "Segera",
+        30_000L to "30 Detik",
+        60_000L to "1 Menit",
+        300_000L to "5 Menit"
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (hasExistingPassword) "Ubah Kata Sandi Masuk" else "Buat Kata Sandi Masuk") },
+        title = { Text(if (hasExistingPassword) "Kata Sandi & Jeda Kunci" else "Buat Kata Sandi Masuk") },
         text = {
             Column {
                 Text(
                     text = if (hasExistingPassword) {
-                        "Masukkan kata sandi baru, atau kosongkan lalu simpan untuk menonaktifkan kunci."
+                        "Isi kata sandi baru (atau kosongkan untuk menonaktifkan kunci):"
                     } else {
-                        "Kata sandi akan diminta setiap kali aplikasi dibuka."
+                        "Kata sandi diminta saat aplikasi dibuka atau setelah jeda di latar belakang:"
                     },
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -1080,10 +1110,30 @@ private fun PasswordSetupDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Jeda Kunci Otomatis saat Pindah Aplikasi:",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(top = 6.dp)
+                ) {
+                    graceOptions.forEach { (ms, label) ->
+                        FilterChip(
+                            selected = selectedGraceMs == ms,
+                            onClick = { selectedGraceMs = ms },
+                            label = { Text(label, fontSize = 11.sp) }
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
-            Button(onClick = { onSavePassword(pass.trim()) }) {
+            Button(onClick = { onSavePassword(pass.trim(), selectedGraceMs) }) {
                 Text("Simpan")
             }
         },

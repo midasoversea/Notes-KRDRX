@@ -41,10 +41,14 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     private val _hasPassword = MutableStateFlow(lockManager.isLockEnabled())
     val hasPassword: StateFlow<Boolean> = _hasPassword.asStateFlow()
 
+    private val _lockGracePeriodMs = MutableStateFlow(lockManager.getLockGracePeriodMs())
+    val lockGracePeriodMs: StateFlow<Long> = _lockGracePeriodMs.asStateFlow()
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
-    private val _isDarkTheme = MutableStateFlow(true)
+    // Baca tema tersimpan dari SharedPreferences agar konsisten saat ditutup dari Recent Apps
+    private val _isDarkTheme = MutableStateFlow(lockManager.isDarkTheme())
     val isDarkTheme: StateFlow<Boolean> = _isDarkTheme.asStateFlow()
 
     private val _isTrashScreenOpen = MutableStateFlow(false)
@@ -84,8 +88,16 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     }
 
-    fun lockAppIfEnabled() {
-        if (lockManager.isLockEnabled()) {
+    fun suppressNextAutoLock() {
+        lockManager.suppressNextBackgroundLock()
+    }
+
+    fun onAppBackgrounded() {
+        lockManager.onAppBackgrounded()
+    }
+
+    fun onAppForegrounded() {
+        if (lockManager.shouldLockOnForeground()) {
             _isLocked.value = true
         }
     }
@@ -103,15 +115,19 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         _isLocked.value = false
     }
 
-    fun saveAppPassword(newPassword: String) {
+    fun saveAppPassword(newPassword: String, gracePeriodMs: Long) {
         lockManager.setPassword(newPassword)
+        lockManager.setLockGracePeriodMs(gracePeriodMs)
+        _lockGracePeriodMs.value = gracePeriodMs
         val enabled = lockManager.isLockEnabled()
         _hasPassword.value = enabled
         if (!enabled) _isLocked.value = false
     }
 
     fun toggleTheme() {
-        _isDarkTheme.value = !_isDarkTheme.value
+        val next = !_isDarkTheme.value
+        _isDarkTheme.value = next
+        lockManager.setDarkTheme(next)
     }
 
     fun setTrashScreenOpen(open: Boolean) {
@@ -205,14 +221,14 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun exportBackup(uri: Uri, onComplete: (Result<Int>) -> Unit) {
+    fun exportBackup(uri: Uri, onComplete: (Result<Pair<Int, Int>>) -> Unit) {
         viewModelScope.launch {
             val result = repository.exportBackupToZip(uri)
             onComplete(result)
         }
     }
 
-    fun importBackup(uri: Uri, onComplete: (Result<Int>) -> Unit) {
+    fun importBackup(uri: Uri, onComplete: (Result<Pair<Int, Int>>) -> Unit) {
         viewModelScope.launch {
             val result = repository.importBackupFromZip(uri)
             onComplete(result)

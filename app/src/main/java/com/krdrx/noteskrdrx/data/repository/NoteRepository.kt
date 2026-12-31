@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.google.gson.Gson
+import com.google.gson.GsonBuilder
 import com.google.gson.reflect.TypeToken
 import com.krdrx.noteskrdrx.data.local.NoteDao
 import com.krdrx.noteskrdrx.data.local.NoteEntity
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -23,7 +25,7 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 data class BackupPayload(
-    val version: Int = 1,
+    val version: Int = 2,
     val exportedAt: Long = System.currentTimeMillis(),
     val notes: List<NoteEntity> = emptyList()
 )
@@ -32,7 +34,7 @@ class NoteRepository(
     private val context: Context,
     private val noteDao: NoteDao
 ) {
-    private val gson = Gson()
+    private val gson: Gson = GsonBuilder().disableHtmlEscaping().create()
 
     fun getActiveNotes(): Flow<List<NoteEntity>> = noteDao.getActiveNotes()
 
@@ -139,15 +141,19 @@ class NoteRepository(
         return File(attachDir, "Rekaman_${System.currentTimeMillis()}.m4a")
     }
 
-    suspend fun exportBackupToZip(destUri: Uri): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun exportBackupToZip(destUri: Uri): Result<Pair<Int, Int>> = withContext(Dispatchers.IO) {
         try {
             val allNotes = noteDao.getAllNotesSnapshot()
-            // Ubah path absolut lampiran menjadi nama file relatif di dalam arsip ZIP
+            val referencedFiles = mutableMapOf<String, File>()
+
             val portableNotes = allNotes.map { note ->
                 val updatedBlocks = parseBlocks(note.blocksJson).map { block ->
                     val att = block.attachment
                     if (att != null) {
                         val fileObj = File(att.storedPath)
+                        if (fileObj.exists() && fileObj.isFile) {
+                            referencedFiles[fileObj.name] = fileObj
+                        }
                         block.copy(attachment = att.copy(storedPath = fileObj.name))
                     } else {
                         block
@@ -158,39 +164,45 @@ class NoteRepository(
 
             val payloadJson = gson.toJson(BackupPayload(notes = portableNotes))
 
-            context.contentResolver.openOutputStream(destUri)?.use { outStream ->
-                ZipOutputStream(BufferedOutputStream(outStream)).use { zipOut ->
-                    // 1. Tulis JSON catatan
-                    zipOut.putNextEntry(ZipEntry("notes_backup.json"))
-                    zipOut.write(payloadJson.toByteArray(Charsets.UTF_8))
-                    zipOut.closeEntry()
+            // Tulis ke file sementara terlebih dahulu agar arsip ZIP tervalidasi sebelum disalin ke SAF Uri
+            val tempZip = File(context.cacheDir, "temp_backup_${System.currentTimeMillis()}.zip")
+            ZipOutputStream(BufferedOutputStream(FileOutputStream(tempZip))).use { zipOut ->
+                zipOut.putNextEntry(ZipEntry("notes_backup.json"))
+                zipOut.write(payloadJson.toByteArray(Charsets.UTF_8))
+                zipOut.closeEntry()
 
-                    // 2. Tulis semua file lampiran fisik yang direferensikan
-                    val attachDir = File(context.filesDir, "attachments")
-                    if (attachDir.exists()) {
-                        attachDir.listFiles()?.forEach { file ->
-                            if (file.isFile) {
-                                zipOut.putNextEntry(ZipEntry("attachments/${file.name}"))
-                                FileInputStream(file).use { fis ->
-                                    fis.copyTo(zipOut)
-                                }
-                                zipOut.closeEntry()
-                            }
-                        }
+                referencedFiles.forEach { (entryName, file) ->
+                    zipOut.putNextEntry(ZipEntry("attachments/$entryName"))
+                    FileInputStream(file).use { fis ->
+                        fis.copyTo(zipOut)
                     }
+                    zipOut.closeEntry()
                 }
-            } ?: return@withContext Result.failure(Exception("Gagal membuka file tujuan"))
+                zipOut.finish()
+            }
 
-            Result.success(allNotes.size)
+            context.contentResolver.openOutputStream(destUri, "wt")?.use { outStream ->
+                FileInputStream(tempZip).use { fis ->
+                    fis.copyTo(outStream)
+                }
+                outStream.flush()
+            } ?: run {
+                tempZip.delete()
+                return@withContext Result.failure(Exception("Gagal membuka lokasi penyimpanan"))
+            }
+
+            tempZip.delete()
+            Result.success(Pair(allNotes.size, referencedFiles.size))
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
-    suspend fun importBackupFromZip(sourceUri: Uri): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun importBackupFromZip(sourceUri: Uri): Result<Pair<Int, Int>> = withContext(Dispatchers.IO) {
         try {
             val attachDir = File(context.filesDir, "attachments").apply { mkdirs() }
             var jsonContent: String? = null
+            var restoredFilesCount = 0
 
             context.contentResolver.openInputStream(sourceUri)?.use { inStream ->
                 ZipInputStream(BufferedInputStream(inStream)).use { zipIn ->
@@ -198,13 +210,18 @@ class NoteRepository(
                     while (entry != null) {
                         val name = entry.name
                         if (!entry.isDirectory) {
-                            if (name == "notes_backup.json") {
-                                jsonContent = zipIn.readBytes().toString(Charsets.UTF_8)
+                            if (name == "notes_backup.json" || name.endsWith("/notes_backup.json")) {
+                                val buffer = ByteArrayOutputStream()
+                                zipIn.copyTo(buffer)
+                                jsonContent = buffer.toString(Charsets.UTF_8.name())
                             } else if (name.startsWith("attachments/")) {
                                 val fileName = File(name).name
-                                val outFile = File(attachDir, fileName)
-                                FileOutputStream(outFile).use { fos ->
-                                    zipIn.copyTo(fos)
+                                if (fileName.isNotBlank()) {
+                                    val outFile = File(attachDir, fileName)
+                                    FileOutputStream(outFile).use { fos ->
+                                        zipIn.copyTo(fos)
+                                    }
+                                    restoredFilesCount++
                                 }
                             }
                         }
@@ -212,13 +229,18 @@ class NoteRepository(
                         entry = zipIn.nextEntry
                     }
                 }
-            } ?: return@withContext Result.failure(Exception("Gagal membaca berkas backup"))
+            } ?: return@withContext Result.failure(Exception("Gagal membuka berkas backup"))
 
-            val rawJson = jsonContent ?: return@withContext Result.failure(Exception("File notes_backup.json tidak ditemukan dalam arsip"))
+            val rawJson = jsonContent
+                ?: return@withContext Result.failure(Exception("Format backup tidak valid: notes_backup.json tidak ditemukan"))
+
             val payload = gson.fromJson(rawJson, BackupPayload::class.java)
+                ?: return@withContext Result.failure(Exception("Gagal membaca struktur JSON catatan"))
 
-            payload.notes.forEach { importedNote ->
-                val restoredBlocks = parseBlocks(importedNote.blocksJson).map { block ->
+            val importedNotes = payload.notes ?: emptyList()
+            importedNotes.forEach { importedNote ->
+                val rawBlocksJson = importedNote.blocksJson ?: "[]"
+                val restoredBlocks = parseBlocks(rawBlocksJson).map { block ->
                     val att = block.attachment
                     if (att != null) {
                         val fileName = File(att.storedPath).name
@@ -229,14 +251,20 @@ class NoteRepository(
                     }
                 }
                 noteDao.upsertNote(
-                    importedNote.copy(
-                        id = 0L, // Generate ID baru agar tidak menimpa catatan lokal secara tidak sengaja
-                        blocksJson = serializeBlocks(restoredBlocks)
+                    NoteEntity(
+                        id = 0L,
+                        title = importedNote.title ?: "",
+                        blocksJson = serializeBlocks(restoredBlocks),
+                        colorName = importedNote.colorName ?: "DEFAULT",
+                        isPinned = importedNote.isPinned,
+                        isDeleted = importedNote.isDeleted,
+                        deletedAt = importedNote.deletedAt,
+                        updatedAt = importedNote.updatedAt
                     )
                 )
             }
 
-            Result.success(payload.notes.size)
+            Result.success(Pair(importedNotes.size, restoredFilesCount))
         } catch (e: Exception) {
             Result.failure(e)
         }
