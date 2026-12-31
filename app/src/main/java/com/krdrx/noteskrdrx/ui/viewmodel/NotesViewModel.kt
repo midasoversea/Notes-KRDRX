@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.krdrx.noteskrdrx.data.local.AppDatabase
+import com.krdrx.noteskrdrx.data.local.AppLockManager
 import com.krdrx.noteskrdrx.data.local.NoteEntity
 import com.krdrx.noteskrdrx.data.model.AttachmentItem
 import com.krdrx.noteskrdrx.data.model.BlockType
@@ -26,11 +27,19 @@ data class EditorState(
     val title: String = "",
     val blocks: List<NoteBlock> = listOf(NoteBlock(type = BlockType.TEXT, text = "")),
     val color: NoteColor = NoteColor.DEFAULT,
-    val isPinned: Boolean = false
+    val isPinned: Boolean = false,
+    val highlightQuery: String = ""
 )
 
 class NotesViewModel(application: Application) : AndroidViewModel(application) {
     private val repository: NoteRepository
+    val lockManager = AppLockManager(application)
+
+    private val _isLocked = MutableStateFlow(lockManager.isLockEnabled())
+    val isLocked: StateFlow<Boolean> = _isLocked.asStateFlow()
+
+    private val _hasPassword = MutableStateFlow(lockManager.isLockEnabled())
+    val hasPassword: StateFlow<Boolean> = _hasPassword.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -38,29 +47,75 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     private val _isDarkTheme = MutableStateFlow(true)
     val isDarkTheme: StateFlow<Boolean> = _isDarkTheme.asStateFlow()
 
+    private val _isTrashScreenOpen = MutableStateFlow(false)
+    val isTrashScreenOpen: StateFlow<Boolean> = _isTrashScreenOpen.asStateFlow()
+
     private val _editorState = MutableStateFlow<EditorState?>(null)
     val editorState: StateFlow<EditorState?> = _editorState.asStateFlow()
 
     val notesList: StateFlow<List<NoteEntity>>
+    val trashedNotesList: StateFlow<List<NoteEntity>>
 
     init {
         val dao = AppDatabase.getInstance(application).noteDao()
         repository = NoteRepository(application, dao)
 
-        notesList = combine(repository.getAllNotes(), _searchQuery) { notes, query ->
+        notesList = combine(repository.getActiveNotes(), _searchQuery) { notes, query ->
             if (query.isBlank()) {
                 notes
             } else {
                 val q = query.trim().lowercase()
                 notes.filter { note ->
-                    note.title.lowercase().contains(q) || note.blocksJson.lowercase().contains(q)
+                    if (note.title.lowercase().contains(q)) return@filter true
+                    val blocks = repository.parseBlocks(note.blocksJson)
+                    blocks.any { block ->
+                        when (block.type) {
+                            BlockType.TEXT -> block.text.lowercase().contains(q)
+                            BlockType.TASK_LIST -> block.tasks.any { it.text.lowercase().contains(q) }
+                            BlockType.TABLE -> block.rows.flatten().any { it.lowercase().contains(q) }
+                            BlockType.ATTACHMENT -> block.attachment?.fileName?.lowercase()?.contains(q) == true
+                        }
+                    }
                 }
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        trashedNotesList = repository.getTrashedNotes()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
+
+    fun lockAppIfEnabled() {
+        if (lockManager.isLockEnabled()) {
+            _isLocked.value = true
+        }
+    }
+
+    fun unlockWithPassword(input: String): Boolean {
+        return if (lockManager.verifyPassword(input)) {
+            _isLocked.value = false
+            true
+        } else {
+            false
+        }
+    }
+
+    fun unlockViaBiometric() {
+        _isLocked.value = false
+    }
+
+    fun saveAppPassword(newPassword: String) {
+        lockManager.setPassword(newPassword)
+        val enabled = lockManager.isLockEnabled()
+        _hasPassword.value = enabled
+        if (!enabled) _isLocked.value = false
     }
 
     fun toggleTheme() {
         _isDarkTheme.value = !_isDarkTheme.value
+    }
+
+    fun setTrashScreenOpen(open: Boolean) {
+        _isTrashScreenOpen.value = open
     }
 
     fun updateSearchQuery(query: String) {
@@ -98,8 +153,13 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             title = note.title,
             blocks = if (parsed.isEmpty()) listOf(NoteBlock(type = BlockType.TEXT)) else parsed,
             color = color,
-            isPinned = note.isPinned
+            isPinned = note.isPinned,
+            highlightQuery = _searchQuery.value.trim()
         )
+    }
+
+    fun updateEditorHighlightQuery(q: String) {
+        _editorState.value = _editorState.value?.copy(highlightQuery = q)
     }
 
     fun updateTitle(newTitle: String) {
@@ -121,9 +181,41 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun deleteNoteDirect(note: NoteEntity) {
+    fun moveNoteToTrash(note: NoteEntity) {
         viewModelScope.launch {
-            repository.deleteNote(note)
+            repository.moveToTrash(note)
+        }
+    }
+
+    fun restoreNoteFromTrash(note: NoteEntity) {
+        viewModelScope.launch {
+            repository.restoreFromTrash(note)
+        }
+    }
+
+    fun deleteNoteForever(note: NoteEntity) {
+        viewModelScope.launch {
+            repository.deletePermanently(note)
+        }
+    }
+
+    fun emptyTrashNow() {
+        viewModelScope.launch {
+            repository.emptyTrash()
+        }
+    }
+
+    fun exportBackup(uri: Uri, onComplete: (Result<Int>) -> Unit) {
+        viewModelScope.launch {
+            val result = repository.exportBackupToZip(uri)
+            onComplete(result)
+        }
+    }
+
+    fun importBackup(uri: Uri, onComplete: (Result<Int>) -> Unit) {
+        viewModelScope.launch {
+            val result = repository.importBackupFromZip(uri)
+            onComplete(result)
         }
     }
 
@@ -207,11 +299,12 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                     blocksJson = repository.serializeBlocks(current.blocks),
                     colorName = current.color.name,
                     isPinned = current.isPinned,
+                    isDeleted = false,
                     updatedAt = System.currentTimeMillis()
                 )
                 repository.saveNote(entity)
             } else if (current.noteId != 0L) {
-                repository.getNoteById(current.noteId)?.let { repository.deleteNote(it) }
+                repository.getNoteById(current.noteId)?.let { repository.moveToTrash(it) }
             }
             _editorState.value = null
         }

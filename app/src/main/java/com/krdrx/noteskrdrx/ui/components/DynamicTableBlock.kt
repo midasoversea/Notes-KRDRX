@@ -53,10 +53,12 @@ import com.krdrx.noteskrdrx.data.model.NoteBlock
 
 private val ActiveGreenIndicator = Color(0xFF00E676)
 private const val MIN_COL_WIDTH_DP = 68f
+private const val DIVIDER_TOUCH_WIDTH_DP = 14f
 
 @Composable
 fun DynamicTableBlock(
     block: NoteBlock,
+    highlightQuery: String = "",
     onUpdateBlock: (NoteBlock) -> Unit,
     onDeleteBlock: () -> Unit
 ) {
@@ -72,6 +74,7 @@ fun DynamicTableBlock(
     }
 
     var activeDividerIndex by remember { mutableIntStateOf(-1) }
+    val highlightTransform = remember(highlightQuery) { SearchHighlightTransformation(highlightQuery) }
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -81,7 +84,6 @@ fun DynamicTableBlock(
             .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
     ) {
         Column(modifier = Modifier.padding(8.dp)) {
-            // Toolbar Tabel
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -112,7 +114,7 @@ fun DynamicTableBlock(
                 }
             }
 
-            // Tombol Tambah/Hapus Baris & Kolom
+            // Perbaikan tombol chip agar tidak terpotong ("Baris" & "Kolom" dengan ikon + / -)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
@@ -125,7 +127,7 @@ fun DynamicTableBlock(
                         val newRow = List(colCount) { "" }
                         onUpdateBlock(block.copy(rows = block.rows + listOf(newRow)))
                     },
-                    label = { Text("+ Baris", fontSize = 11.sp) },
+                    label = { Text("Baris", fontSize = 11.sp, maxLines = 1) },
                     leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(14.dp)) }
                 )
                 AssistChip(
@@ -134,19 +136,19 @@ fun DynamicTableBlock(
                             onUpdateBlock(block.copy(rows = block.rows.dropLast(1)))
                         }
                     },
-                    label = { Text("- Baris", fontSize = 11.sp) },
+                    label = { Text("Baris", fontSize = 11.sp, maxLines = 1) },
                     leadingIcon = { Icon(Icons.Default.Remove, null, Modifier.size(14.dp)) }
                 )
                 AssistChip(
                     onClick = {
-                        val updatedWidths = widths.toList() + 110f
-                        widths.add(110f)
+                        val updatedWidths = widths.toList() + 115f
+                        widths.add(115f)
                         val updatedRows = block.rows.mapIndexed { rIdx, r ->
                             r + if (rIdx == 0 && block.hasHeaderRow) "Kolom ${colCount + 1}" else ""
                         }
                         onUpdateBlock(block.copy(columnWidthsDp = updatedWidths, rows = updatedRows))
                     },
-                    label = { Text("+ Kolom", fontSize = 11.sp) },
+                    label = { Text("Kolom", fontSize = 11.sp, maxLines = 1) },
                     leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(14.dp)) }
                 )
                 AssistChip(
@@ -158,27 +160,28 @@ fun DynamicTableBlock(
                             onUpdateBlock(block.copy(columnWidthsDp = updatedWidths, rows = updatedRows))
                         }
                     },
-                    label = { Text("- Kolom", fontSize = 11.sp) },
+                    label = { Text("Kolom", fontSize = 11.sp, maxLines = 1) },
                     leadingIcon = { Icon(Icons.Default.Remove, null, Modifier.size(14.dp)) }
                 )
             }
 
             Spacer(modifier = Modifier.height(4.dp))
 
-            // Area Tabel dengan BoxWithConstraints untuk deteksi Fit-to-Screen vs Horizontal Scroll
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 val containerMaxWidthDp = maxWidth.value
-                val totalTableWidthDp = widths.sum()
+                // Lebar total aktual tabel = jumlah lebar kolom + jumlah lebar garis pembatas
+                val exactTableWidthDp = widths.sum() + (colCount * DIVIDER_TOUCH_WIDTH_DP)
 
-                // Sesuaikan lebar awal jika baru dibuat dan kolom <= 3 agar pas layar
-                val scrollModifier = if (totalTableWidthDp > containerMaxWidthDp + 2f) {
+                val scrollModifier = if (exactTableWidthDp > containerMaxWidthDp) {
                     Modifier.horizontalScroll(horizontalScrollState)
                 } else {
                     Modifier
                 }
 
+                // Perbaikan: Kunci lebar kotak luar tabel agar pas exactTableWidthDp sehingga tidak ada ruang kosong sisa di kanan
                 Column(
                     modifier = scrollModifier
+                        .width(exactTableWidthDp.dp)
                         .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
                 ) {
                     block.rows.forEachIndexed { rowIndex, rowCells ->
@@ -189,7 +192,6 @@ fun DynamicTableBlock(
                             Color.Transparent
                         }
 
-                        // IntrinsicSize.Min memastikan tinggi seluruh sel dalam 1 baris otomatis memanjang sama rata saat word-wrap
                         Row(
                             modifier = Modifier
                                 .height(IntrinsicSize.Min)
@@ -197,7 +199,7 @@ fun DynamicTableBlock(
                         ) {
                             for (colIndex in 0 until colCount) {
                                 val cellText = rowCells.getOrElse(colIndex) { "" }
-                                val colWidthDp = widths.getOrElse(colIndex) { 110f }
+                                val colWidthDp = widths.getOrElse(colIndex) { 115f }
 
                                 Box(
                                     modifier = Modifier
@@ -217,6 +219,7 @@ fun DynamicTableBlock(
                                             }
                                             onUpdateBlock(block.copy(rows = newRows))
                                         },
+                                        visualTransformation = highlightTransform,
                                         textStyle = TextStyle(
                                             color = MaterialTheme.colorScheme.onSurface,
                                             fontSize = 13.sp,
@@ -241,14 +244,13 @@ fun DynamicTableBlock(
                                     )
                                 }
 
-                                // Garis Pemisah Vertikal Interaktif (termasuk batas luar kanan kolom terakhir)
                                 val isDividerActive = activeDividerIndex == colIndex
                                 val isRightOuterEdge = colIndex == colCount - 1
 
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .width(14.dp)
+                                        .width(DIVIDER_TOUCH_WIDTH_DP.dp)
                                         .fillMaxHeight()
                                         .pointerInput(colIndex, colCount, containerMaxWidthDp) {
                                             detectHorizontalDragGestures(
@@ -266,11 +268,10 @@ fun DynamicTableBlock(
                                                 onHorizontalDrag = { change, dragAmountPx ->
                                                     change.consume()
                                                     val deltaDp = with(density) { dragAmountPx.toDp().value }
-                                                    val currentSum = widths.sum()
+                                                    val currentSum = widths.sum() + (colCount * DIVIDER_TOUCH_WIDTH_DP)
                                                     val fitsScreen = currentSum <= containerMaxWidthDp + 4f
 
-                                                    if (!isRightOuterEdge && fitsScreen && colCount <= 3) {
-                                                        // Mode Fit-to-Screen: perlebar kolom kiri, persempit kolom kanan sebelahnya
+                                                    if (!isRightOuterEdge && fitsScreen && colCount in 2..3) {
                                                         val leftW = widths[colIndex]
                                                         val rightW = widths[colIndex + 1]
                                                         val maxDelta = rightW - MIN_COL_WIDTH_DP
@@ -279,7 +280,6 @@ fun DynamicTableBlock(
                                                         widths[colIndex] = leftW + clampedDelta
                                                         widths[colIndex + 1] = rightW - clampedDelta
                                                     } else {
-                                                        // Mode Bebas / Overflow (>3 kolom atau tarik batas luar kanan -> aktifkan horizontal scroll)
                                                         val newW = (widths[colIndex] + deltaDp).coerceAtLeast(MIN_COL_WIDTH_DP)
                                                         widths[colIndex] = newW
                                                     }

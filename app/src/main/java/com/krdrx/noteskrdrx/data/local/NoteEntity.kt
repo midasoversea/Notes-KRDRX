@@ -11,5 +11,7 @@ data class NoteEntity(
     val blocksJson: String = "[]",
     val colorName: String = "DEFAULT",
     val isPinned: Boolean = false,
+    val isDeleted: Boolean = false,
+    val deletedAt: Long? = null,
     val updatedAt: Long = System.currentTimeMillis()
 )

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Kertas Catatan -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M32,24h32l12,12v48c0,2.2 -1.8,4 -4,4H32c-2.2,0 -4,-1.8 -4,-4V28C28,25.8 29.8,24 32,24z" />
+    <!-- Lipatan Sudut -->
+    <path
+        android:fillColor="#99F6E4"
+        android:pathData="M64,24v12h12z" />
+    <!-- Garis Teks -->
+    <path
+        android:fillColor="#0F766E"
+        android:pathData="M36,42h24v4H36z" />
+    <!-- Grid Tabel Mini -->
+    <path
+        android:fillColor="#14B8A6"
+        android:pathData="M36,52h36v24H36z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M38,59h15v6H38zM55,59h15v6H55zM38,67h15v7H38zM55,67h15v7H55z" />
+</vector>

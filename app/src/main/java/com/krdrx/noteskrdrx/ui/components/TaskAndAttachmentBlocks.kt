@@ -54,9 +54,12 @@ import java.util.Locale
 @Composable
 fun TaskListBlock(
     block: NoteBlock,
+    highlightQuery: String = "",
     onUpdateBlock: (NoteBlock) -> Unit,
     onDeleteBlock: () -> Unit
 ) {
+    val highlightTransform = remember(highlightQuery) { SearchHighlightTransformation(highlightQuery) }
+
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
@@ -108,6 +111,7 @@ fun TaskListBlock(
                             }
                             onUpdateBlock(block.copy(tasks = updated))
                         },
+                        visualTransformation = highlightTransform,
                         textStyle = TextStyle(
                             color = if (task.isChecked) {
                                 MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
@@ -168,6 +172,7 @@ fun TaskListBlock(
 @Composable
 fun AttachmentBlock(
     block: NoteBlock,
+    highlightQuery: String = "",
     onDeleteBlock: () -> Unit
 ) {
     val context = LocalContext.current
@@ -209,7 +214,7 @@ fun AttachmentBlock(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = attachment.fileName,
+                    text = buildHighlightedAnnotatedString(attachment.fileName, highlightQuery),
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -239,7 +244,7 @@ fun AttachmentBlock(
                                     isPlaying = false
                                 }
                             }
-                        } catch (e: Exception) {
+                        } catch (_: Exception) {
                             Toast.makeText(context, "Gagal memutar audio", Toast.LENGTH_SHORT).show()
                         }
                     }
@@ -266,7 +271,7 @@ fun AttachmentBlock(
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
                         context.startActivity(Intent.createChooser(intent, "Buka lampiran"))
-                    } catch (e: Exception) {
+                    } catch (_: Exception) {
                         Toast.makeText(context, "Tidak ada aplikasi untuk membuka berkas ini", Toast.LENGTH_SHORT).show()
                     }
                 }
