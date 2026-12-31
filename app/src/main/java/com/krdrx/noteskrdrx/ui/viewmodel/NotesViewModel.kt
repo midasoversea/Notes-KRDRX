@@ -28,6 +28,7 @@ data class EditorState(
     val blocks: List<NoteBlock> = listOf(NoteBlock(type = BlockType.TEXT, text = "")),
     val color: NoteColor = NoteColor.DEFAULT,
     val isPinned: Boolean = false,
+    val updatedAt: Long = System.currentTimeMillis(),
     val highlightQuery: String = ""
 )
 
@@ -47,7 +48,6 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
-    // Baca tema tersimpan dari SharedPreferences agar konsisten saat ditutup dari Recent Apps
     private val _isDarkTheme = MutableStateFlow(lockManager.isDarkTheme())
     val isDarkTheme: StateFlow<Boolean> = _isDarkTheme.asStateFlow()
 
@@ -158,7 +158,10 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             )
             BlockType.ATTACHMENT -> listOf(NoteBlock(type = BlockType.TEXT, text = ""))
         }
-        _editorState.value = EditorState(blocks = initialBlocks)
+        _editorState.value = EditorState(
+            blocks = initialBlocks,
+            updatedAt = System.currentTimeMillis()
+        )
     }
 
     fun openExistingNote(note: NoteEntity) {
@@ -170,6 +173,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             blocks = if (parsed.isEmpty()) listOf(NoteBlock(type = BlockType.TEXT)) else parsed,
             color = color,
             isPinned = note.isPinned,
+            updatedAt = note.updatedAt,
             highlightQuery = _searchQuery.value.trim()
         )
     }
@@ -179,11 +183,17 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateTitle(newTitle: String) {
-        _editorState.value = _editorState.value?.copy(title = newTitle)
+        _editorState.value = _editorState.value?.copy(
+            title = newTitle,
+            updatedAt = System.currentTimeMillis()
+        )
     }
 
     fun updateColor(newColor: NoteColor) {
-        _editorState.value = _editorState.value?.copy(color = newColor)
+        _editorState.value = _editorState.value?.copy(
+            color = newColor,
+            updatedAt = System.currentTimeMillis()
+        )
     }
 
     fun toggleEditorPin() {
@@ -250,13 +260,19 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             )
             BlockType.ATTACHMENT -> return
         }
-        _editorState.value = current.copy(blocks = current.blocks + newBlock)
+        _editorState.value = current.copy(
+            blocks = current.blocks + newBlock,
+            updatedAt = System.currentTimeMillis()
+        )
     }
 
     fun updateBlock(updatedBlock: NoteBlock) {
         val current = _editorState.value ?: return
         val updatedList = current.blocks.map { if (it.id == updatedBlock.id) updatedBlock else it }
-        _editorState.value = current.copy(blocks = updatedList)
+        _editorState.value = current.copy(
+            blocks = updatedList,
+            updatedAt = System.currentTimeMillis()
+        )
     }
 
     fun removeBlock(blockId: String) {
@@ -267,7 +283,8 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         }
         val remaining = current.blocks.filterNot { it.id == blockId }
         _editorState.value = current.copy(
-            blocks = if (remaining.isEmpty()) listOf(NoteBlock(type = BlockType.TEXT)) else remaining
+            blocks = if (remaining.isEmpty()) listOf(NoteBlock(type = BlockType.TEXT)) else remaining,
+            updatedAt = System.currentTimeMillis()
         )
     }
 
@@ -276,7 +293,10 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             val item = repository.copyUriToInternalStorage(uri) ?: return@launch
             val current = _editorState.value ?: return@launch
             val attachBlock = NoteBlock(type = BlockType.ATTACHMENT, attachment = item)
-            _editorState.value = current.copy(blocks = current.blocks + attachBlock)
+            _editorState.value = current.copy(
+                blocks = current.blocks + attachBlock,
+                updatedAt = System.currentTimeMillis()
+            )
         }
     }
 
@@ -293,7 +313,10 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             isAudio = true
         )
         val attachBlock = NoteBlock(type = BlockType.ATTACHMENT, attachment = item)
-        _editorState.value = current.copy(blocks = current.blocks + attachBlock)
+        _editorState.value = current.copy(
+            blocks = current.blocks + attachBlock,
+            updatedAt = System.currentTimeMillis()
+        )
     }
 
     fun saveAndCloseEditor() {
@@ -316,7 +339,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                     colorName = current.color.name,
                     isPinned = current.isPinned,
                     isDeleted = false,
-                    updatedAt = System.currentTimeMillis()
+                    updatedAt = current.updatedAt
                 )
                 repository.saveNote(entity)
             } else if (current.noteId != 0L) {

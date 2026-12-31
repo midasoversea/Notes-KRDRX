@@ -120,6 +120,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private fun formatCardDate(timestampMs: Long): String {
+    val sdf = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
+    return sdf.format(Date(timestampMs))
+}
+
+private fun formatEditorDateTime(timestampMs: Long): String {
+    val sdf = SimpleDateFormat("dd/MM/yyyy - HH:mm:ss", Locale.getDefault())
+    return sdf.format(Date(timestampMs))
+}
+
 @Composable
 fun NotesAppRoot(viewModel: NotesViewModel) {
     val isLocked by viewModel.isLocked.collectAsState()
@@ -598,12 +608,21 @@ private fun NoteCardItem(
                 }
             }
 
+            // Posisi paling bawah kartu catatan: Timestamp (DD/MM/YYYY) di kiri & ikon hapus di kanan
             Row(
-                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp)
+                    .padding(top = 10.dp)
             ) {
+                Text(
+                    text = formatCardDate(note.updatedAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                )
+
                 IconButton(onClick = onMoveToTrash, modifier = Modifier.size(22.dp)) {
                     Icon(
                         imageVector = Icons.Default.DeleteOutline,
@@ -689,7 +708,7 @@ fun TrashScreen(viewModel: NotesViewModel) {
                                 )
                                 val blocks = viewModel.parseBlocks(note.blocksJson)
                                 Text(
-                                    text = "${blocks.size} blok konten",
+                                    text = "${blocks.size} blok konten • ${formatCardDate(note.updatedAt)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
                                 )
@@ -910,7 +929,6 @@ fun NoteEditorScreen(
                         FilterChip(
                             selected = false,
                             onClick = {
-                                // Cegah kunci otomatis saat pemilih file Android terbuka
                                 viewModel.suppressNextAutoLock()
                                 filePickerLauncher.launch(arrayOf("*/*"))
                             },
@@ -982,31 +1000,43 @@ fun NoteEditorScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 item {
-                    BasicTextField(
-                        value = state.title,
-                        onValueChange = { viewModel.updateTitle(it) },
-                        visualTransformation = titleHighlightTransform,
-                        textStyle = TextStyle(
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth(),
-                        decorationBox = { inner ->
-                            if (state.title.isEmpty()) {
-                                Text(
-                                    text = "Judul catatan",
-                                    style = TextStyle(
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-                                        fontSize = 22.sp,
-                                        fontWeight = FontWeight.Bold
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        BasicTextField(
+                            value = state.title,
+                            onValueChange = { viewModel.updateTitle(it) },
+                            visualTransformation = titleHighlightTransform,
+                            textStyle = TextStyle(
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.fillMaxWidth(),
+                            decorationBox = { inner ->
+                                if (state.title.isEmpty()) {
+                                    Text(
+                                        text = "Judul catatan",
+                                        style = TextStyle(
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                                            fontSize = 22.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
                                     )
-                                )
+                                }
+                                inner()
                             }
-                            inner()
-                        }
-                    )
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        // Timestamp di bawah judul dan di atas isi catatan (format DD/MM/YYYY - Jam:menit:detik)
+                        Text(
+                            text = formatEditorDateTime(state.updatedAt),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.52f)
+                        )
+                    }
                 }
 
                 items(state.blocks, key = { it.id }) { block ->
