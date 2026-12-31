@@ -428,7 +428,7 @@ fun NotesHomeScreen(viewModel: NotesViewModel) {
                         text = if (searchQuery.isBlank()) {
                             "Belum ada catatan. Ketuk + untuk membuat catatan, tabel, atau daftar tugas."
                         } else {
-                            "Tidak ditemukan catatan yang cocok dengan "$searchQuery"."
+                            "Tidak ditemukan catatan yang cocok dengan '$searchQuery'."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
