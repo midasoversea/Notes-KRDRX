@@ -1,0 +1,1 @@
+-keep class com.krdrx.noteskrdrx.data.model.** { *; }
